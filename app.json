@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "SproutES",
+    "slug": "sproutes",
+    "version": "0.2.0",
+    "orientation": "portrait",
+    "scheme": "sproutes",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.sproutes.app"
+    },
+    "android": {
+      "package": "com.sproutes.app",
+      "predictiveBackGestureEnabled": true
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-document-picker",
+      "expo-sqlite",
+      "expo-web-browser"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}

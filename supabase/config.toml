@@ -1,0 +1,11 @@
+project_id = "sproutes"
+
+[functions.import-jobs]
+verify_jwt = false
+
+# El callback de InfoJobs llega sin JWT; la función valida un state de un solo uso.
+[functions.infojobs-oauth]
+verify_jwt = false
+
+[functions.submit-application]
+verify_jwt = true
