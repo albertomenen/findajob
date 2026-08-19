@@ -1,28 +1,47 @@
 {
   "expo": {
-    "name": "SproutES",
-    "slug": "sproutes",
+    "name": "Landeo",
+    "slug": "landeo",
     "version": "0.2.0",
+    "icon": "./assets/landeo-app-icon.png",
     "orientation": "portrait",
-    "scheme": "sproutes",
+    "scheme": "landeo",
     "userInterfaceStyle": "light",
     "ios": {
+      "icon": "./assets/landeo-app-icon.png",
       "supportsTablet": true,
-      "bundleIdentifier": "com.sproutes.app"
+      "bundleIdentifier": "com.landeo.app",
+      "usesAppleSignIn": true,
+      "infoPlist": {
+        "CFBundleLocalizations": [
+          "es",
+          "en"
+        ]
+      }
     },
     "android": {
-      "package": "com.sproutes.app",
+      "icon": "./assets/landeo-app-icon.png",
+      "package": "com.landeo.app",
       "predictiveBackGestureEnabled": true
     },
     "web": {
       "bundler": "metro",
-      "output": "static"
+      "output": "static",
+      "favicon": "./assets/landeo-app-icon.png"
     },
     "plugins": [
       "expo-router",
       "expo-document-picker",
       "expo-sqlite",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-apple-authentication",
+      [
+        "expo-notifications",
+        {
+          "color": "#0D5C46",
+          "defaultChannel": "applications"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

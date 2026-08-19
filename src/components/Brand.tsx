@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native'
 import { colors } from '@/theme'
 
 export function Brand({ compact = false }: { compact?: boolean }) {
-  return <View style={styles.row}><View style={styles.mark}><Ionicons name="leaf" size={21} color={colors.white} /></View>{!compact && <Text style={styles.name}>Sprout<Text style={styles.accent}>ES</Text></Text>}</View>
+  return <View style={styles.row}><View style={styles.mark}><Ionicons name="navigate" size={21} color={colors.white} /></View>{!compact && <Text style={styles.name}>Land<Text style={styles.accent}>eo</Text></Text>}</View>
 }
 
 const styles = StyleSheet.create({

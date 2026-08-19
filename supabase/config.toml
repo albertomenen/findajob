@@ -9,3 +9,7 @@ verify_jwt = false
 
 [functions.submit-application]
 verify_jwt = true
+
+# Resend valida este endpoint mediante su firma Svix, no con JWT de usuario.
+[functions.resend-webhook]
+verify_jwt = false

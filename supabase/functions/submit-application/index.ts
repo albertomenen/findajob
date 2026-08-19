@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders, json } from "../_shared/http.ts";
+import { sendApplicationPush } from "../_shared/push.ts";
 
 const required = (name: string) => {
   const value = Deno.env.get(name);
@@ -25,6 +26,60 @@ function escapeHtml(value: unknown) {
     .replaceAll("'", "&#039;");
 }
 
+const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const MAX_CV_BYTES = 8 * 1024 * 1024;
+
+function positiveInteger(name: string, fallback: number) {
+  const parsed = Number(Deno.env.get(name));
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function normalizeEmail(value: unknown) {
+  const email = String(value ?? "").trim().toLowerCase();
+  return EMAIL_PATTERN.test(email) ? email : null;
+}
+
+function emailDomain(email: string) {
+  return email.slice(email.lastIndexOf("@") + 1);
+}
+
+function senderMailbox(value: string) {
+  const match = value.match(/<([^<>]+)>\s*$/);
+  const email = normalizeEmail(match?.[1] ?? value);
+  if (!email) throw new Error("RESEND_FROM_EMAIL no contiene un email válido.");
+  return email;
+}
+
+function safeDisplayName(value: unknown) {
+  return String(value ?? "")
+    .replace(/[\r\n<>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+}
+
+async function addEvent(
+  admin: any,
+  applicationId: string,
+  userId: string,
+  eventType: string,
+  message: string,
+  metadata: Record<string, unknown> = {},
+) {
+  const { error } = await admin.from("application_events").insert({
+    application_id: applicationId,
+    user_id: userId,
+    event_type: eventType,
+    message,
+    metadata,
+  });
+  if (error) throw error;
+  await sendApplicationPush(admin, userId, eventType, message, {
+    applicationId,
+    ...metadata,
+  });
+}
+
 async function setStatus(
   admin: any,
   applicationId: string,
@@ -46,6 +101,9 @@ Deno.serve(async (request) => {
     return json({ status: "failed", message: "Método no permitido." }, 405);
   }
 
+  let failureContext:
+    | { admin: any; applicationId: string; userId: string }
+    | null = null;
   try {
     const authorization = request.headers.get("Authorization");
     if (!authorization) {
@@ -96,11 +154,33 @@ Deno.serve(async (request) => {
         message: "La oferta ya no está disponible.",
       }, 404);
     }
-    if (!profile.cv_path && (target.mode === "email" || target.mode === "browser")) {
+    const { data: rightSwipe } = await admin.from("swipes").select("id").eq(
+      "user_id",
+      userData.user.id,
+    ).eq("job_id", job.id).eq("direction", "right").maybeSingle();
+    if (!rightSwipe) {
+      return json({
+        status: "failed",
+        message: "Confirma la candidatura deslizando la oferta a la derecha.",
+      }, 409);
+    }
+    if (
+      !profile.cv_path && (target.mode === "email" || target.mode === "browser")
+    ) {
       return json(
         { status: "failed", message: "Sube un CV antes de aplicar." },
         422,
       );
+    }
+    if (
+      target.mode !== "external" &&
+      (!profile.privacy_consent_at || !profile.automatic_application_consent_at)
+    ) {
+      return json({
+        status: "failed",
+        message:
+          "Completa el perfil universal y autoriza el envío automático antes de aplicar.",
+      }, 422);
     }
 
     const { data: existing } = await admin.from("applications").select("*").eq(
@@ -112,6 +192,13 @@ Deno.serve(async (request) => {
         status: "sent",
         message: "Esta candidatura ya estaba enviada.",
         externalReference: existing.external_reference,
+      });
+    }
+    if (existing && ["queued", "processing"].includes(existing.status)) {
+      return json({
+        status: "queued",
+        message: "Esta candidatura ya se está procesando.",
+        externalReference: existing.id,
       });
     }
     if (existing?.status === "action_required" && target.mode === "external") {
@@ -136,55 +223,246 @@ Deno.serve(async (request) => {
       error_message: null,
       next_attempt_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
+      delivery_channel: target.mode,
     }, { onConflict: "user_id,job_id" }).select().single();
     if (applicationError) throw applicationError;
+    failureContext = {
+      admin,
+      applicationId: application.id,
+      userId: userData.user.id,
+    };
 
     if (target.mode === "external") {
-      await setStatus(admin, application.id, "action_required");
+      const message = "Termina la candidatura en la web oficial de la empresa.";
+      await setStatus(admin, application.id, "action_required", {
+        action_url: target.apply_url,
+        error_message: message,
+      });
+      await addEvent(
+        admin,
+        application.id,
+        userData.user.id,
+        "action_required",
+        message,
+        { actionUrl: target.apply_url },
+      );
       return json({
         status: "action_required",
-        message: "Termina la candidatura en la web oficial de la empresa.",
+        message,
         actionUrl: target.apply_url,
       });
     }
 
     if (target.mode === "browser") {
-      if (!target.apply_url || !["greenhouse", "lever"].includes(target.provider)) {
+      if (
+        !target.apply_url || !["greenhouse", "lever"].includes(target.provider)
+      ) {
         await setStatus(admin, application.id, "action_required", {
-          error_message: "Este formulario todavía no es compatible con Easy Apply.",
+          action_url: target.apply_url,
+          error_message:
+            "Este formulario todavía no es compatible con Easy Apply.",
         });
+        await addEvent(
+          admin,
+          application.id,
+          userData.user.id,
+          "action_required",
+          "Este formulario necesita completarse en la web oficial.",
+          { actionUrl: target.apply_url },
+        );
         return json({
           status: "action_required",
-          message: "Este formulario todavía necesita completarse en la web oficial.",
+          message:
+            "Este formulario todavía necesita completarse en la web oficial.",
           actionUrl: target.apply_url,
         });
       }
-      await admin.from("application_events").insert({
-        application_id: application.id,
-        user_id: userData.user.id,
-        event_type: "queued",
-        message: `Easy Apply preparado para ${target.provider}.`,
-        metadata: { provider: target.provider },
-      });
+      await addEvent(
+        admin,
+        application.id,
+        userData.user.id,
+        "queued",
+        `Easy Apply preparado para ${target.provider}.`,
+        { provider: target.provider },
+      );
       return json({
         status: "queued",
-        message: "Tu CV está en la cola de Easy Apply. Te avisaremos cuando se envíe.",
+        message:
+          "Tu CV está en la cola de Easy Apply. Te avisaremos cuando se envíe.",
         externalReference: application.id,
       });
     }
 
     if (target.mode === "email") {
-      if (!target.apply_email) {
-        throw new Error(
-          "La empresa no tiene un email de candidatura configurado.",
-        );
+      const recipient = normalizeEmail(target.apply_email);
+      const candidateEmail = normalizeEmail(profile.email);
+      const authenticatedEmail = normalizeEmail(userData.user.email);
+      const authorizedAt = target.email_authorized_at
+        ? new Date(target.email_authorized_at)
+        : null;
+      const sourceUrl = String(target.email_source_url ?? "");
+      const sourceIsValid = /^https:\/\//i.test(sourceUrl);
+      if (
+        !recipient || target.email_authorized !== true ||
+        !authorizedAt || Number.isNaN(authorizedAt.getTime()) || !sourceIsValid
+      ) {
+        await setStatus(admin, application.id, "action_required", {
+          action_url: target.apply_url,
+          error_message:
+            "El email de candidatura todavía no ha sido verificado en la fuente oficial.",
+        });
+        return json({
+          status: "action_required",
+          message:
+            "Este email aún no está autorizado para Easy Apply. Usa la web oficial.",
+          actionUrl: target.apply_url,
+        }, 422);
       }
+      if (
+        !candidateEmail || !authenticatedEmail ||
+        candidateEmail !== authenticatedEmail ||
+        !userData.user.email_confirmed_at
+      ) {
+        await setStatus(admin, application.id, "action_required", {
+          error_message:
+            "El candidato debe verificar su email antes de enviar por correo.",
+        });
+        return json({
+          status: "action_required",
+          message: "Verifica tu email antes de enviar candidaturas.",
+        }, 422);
+      }
+      if (!safeDisplayName(profile.full_name)) {
+        await setStatus(admin, application.id, "action_required", {
+          error_message: "El perfil necesita nombre completo.",
+        });
+        return json({
+          status: "action_required",
+          message: "Añade tu nombre completo al perfil antes de aplicar.",
+        }, 422);
+      }
+      if (!String(profile.cv_path).startsWith(`${userData.user.id}/`)) {
+        throw new Error("La ruta del CV no pertenece al usuario autenticado.");
+      }
+
+      const recipientDomain = emailDomain(recipient);
+      const { data: suppression } = await admin.from("email_suppressions")
+        .select("reason").eq("recipient_email", recipient).maybeSingle();
+      if (suppression) {
+        await setStatus(admin, application.id, "action_required", {
+          action_url: target.apply_url,
+          recipient_domain: recipientDomain,
+          error_message:
+            "El email de la empresa está bloqueado después de un fallo de entrega.",
+        });
+        return json({
+          status: "action_required",
+          message:
+            "No podemos entregar correos a esa dirección. Usa la web oficial.",
+          actionUrl: target.apply_url,
+        }, 422);
+      }
+
+      const today = new Date();
+      today.setUTCHours(0, 0, 0, 0);
+      const [{ count: userEmailCount }, { count: domainEmailCount }] =
+        await Promise
+          .all([
+            admin.from("applications").select("id", {
+              count: "exact",
+              head: true,
+            }).eq("user_id", userData.user.id).eq(
+              "delivery_channel",
+              "email",
+            ).in("status", ["processing", "sent"]).gte(
+              "applied_at",
+              today.toISOString(),
+            ),
+            admin.from("applications").select("id", {
+              count: "exact",
+              head: true,
+            }).eq("recipient_domain", recipientDomain).eq(
+              "delivery_channel",
+              "email",
+            ).in("status", ["processing", "sent"]).gte(
+              "applied_at",
+              today.toISOString(),
+            ),
+          ]);
+      const userLimit = positiveInteger("EMAIL_USER_DAILY_LIMIT", 10);
+      const domainLimit = positiveInteger("EMAIL_DOMAIN_DAILY_LIMIT", 50);
+      if ((userEmailCount ?? 0) >= userLimit) {
+        await setStatus(admin, application.id, "action_required", {
+          error_message:
+            `Límite diario de ${userLimit} candidaturas por email alcanzado.`,
+        });
+        return json({
+          status: "action_required",
+          message:
+            `Has alcanzado el límite diario de ${userLimit} candidaturas por email.`,
+        }, 429);
+      }
+      if ((domainEmailCount ?? 0) >= domainLimit) {
+        await setStatus(admin, application.id, "action_required", {
+          action_url: target.apply_url,
+          recipient_domain: recipientDomain,
+          error_message:
+            "El dominio de la empresa alcanzó temporalmente el límite de seguridad.",
+        });
+        return json({
+          status: "action_required",
+          message:
+            "Esta empresa ha alcanzado temporalmente el límite de seguridad. Usa su web oficial.",
+          actionUrl: target.apply_url,
+        }, 429);
+      }
+
+      const sendToken = crypto.randomUUID();
+      const { data: claimed, error: claimError } = await admin.from(
+        "applications",
+      ).update({
+        status: "processing",
+        email_send_token: sendToken,
+        delivery_channel: "email",
+        recipient_domain: recipientDomain,
+        delivery_status: null,
+        updated_at: new Date().toISOString(),
+      }).eq("id", application.id).is("email_send_token", null).select("id")
+        .maybeSingle();
+      if (claimError) throw claimError;
+      if (!claimed) {
+        return json({
+          status: "queued",
+          message: "Esta candidatura ya se está procesando.",
+          externalReference: application.id,
+        });
+      }
+      await addEvent(
+        admin,
+        application.id,
+        userData.user.id,
+        "email_processing",
+        "Preparando la candidatura para un email autorizado.",
+        { recipientDomain, sourceUrl },
+      );
+
       const { data: cv, error: cvError } = await admin.storage.from("cvs")
         .download(profile.cv_path);
       if (cvError || !cv) {
         throw cvError ?? new Error("No se pudo recuperar el CV.");
       }
+      if (cv.size > MAX_CV_BYTES) {
+        throw new Error(
+          "El CV supera el límite seguro de 8 MB para envío por email.",
+        );
+      }
       const cvBase64 = bytesToBase64(new Uint8Array(await cv.arrayBuffer()));
+      const fromMailbox = senderMailbox(required("RESEND_FROM_EMAIL"));
+      const candidateName = safeDisplayName(profile.full_name);
+      const from = `${candidateName} vía Landeo <${fromMailbox}>`;
+      const phoneLine = profile.phone
+        ? `<br>Teléfono: ${escapeHtml(profile.phone)}`
+        : "";
       const resendResponse = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
@@ -192,17 +470,22 @@ Deno.serve(async (request) => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          from: required("RESEND_FROM_EMAIL"),
-          to: [target.apply_email],
-          reply_to: profile.email,
+          from,
+          to: [recipient],
+          reply_to: candidateEmail,
           subject: `Candidatura: ${job.title} — ${profile.full_name}`,
           html: `<p>Hola,</p><p>${
-            escapeHtml(profile.full_name)
+            escapeHtml(candidateName)
           } presenta su candidatura para <strong>${
             escapeHtml(job.title)
-          }</strong>.</p><p>Email: ${escapeHtml(profile.email)}<br>Teléfono: ${
-            escapeHtml(profile.phone)
-          }</p><p>CV adjunto.</p>`,
+          }</strong> y ha autorizado este envío a través de Landeo.</p><p>Email: ${
+            escapeHtml(candidateEmail)
+          }${phoneLine}</p><p>CV adjunto. Puedes responder directamente a este mensaje para contactar con el candidato.</p>`,
+          text:
+            `Hola,\n\n${candidateName} presenta su candidatura para ${job.title} y ha autorizado este envío a través de Landeo.\n\nEmail: ${candidateEmail}${
+              profile.phone ? `\nTeléfono: ${profile.phone}` : ""
+            }\n\nCV adjunto. Puedes responder directamente a este mensaje para contactar con el candidato.`,
+          headers: { "X-Entity-Ref-ID": application.id },
           attachments: [{
             filename: profile.cv_path.split("/").pop() || "CV.pdf",
             content: cvBase64,
@@ -220,7 +503,17 @@ Deno.serve(async (request) => {
       }
       await setStatus(admin, application.id, "sent", {
         external_reference: resend.id,
+        delivery_status: "accepted",
+        recipient_domain: recipientDomain,
       });
+      await addEvent(
+        admin,
+        application.id,
+        userData.user.id,
+        "email_accepted",
+        "Resend aceptó la candidatura para su entrega.",
+        { externalReference: resend.id, recipientDomain },
+      );
       return json({
         status: "sent",
         message: "CV enviado correctamente a la empresa.",
@@ -232,11 +525,23 @@ Deno.serve(async (request) => {
       "*",
     ).eq("user_id", userData.user.id).eq("provider", "infojobs").single();
     if (!integration) {
-      await setStatus(admin, application.id, "action_required");
+      const message = "Conecta tu cuenta de InfoJobs para terminar esta candidatura.";
+      await setStatus(admin, application.id, "action_required", {
+        action_url: target.apply_url,
+        error_message: message,
+      });
+      await addEvent(
+        admin,
+        application.id,
+        userData.user.id,
+        "action_required",
+        message,
+        { actionUrl: target.apply_url },
+      );
       return json({
         status: "action_required",
-        message:
-          "Conecta tu cuenta de InfoJobs para terminar esta candidatura.",
+        message,
+        actionUrl: target.apply_url,
       });
     }
 
@@ -324,29 +629,67 @@ Deno.serve(async (request) => {
       error_description?: string;
     };
     if (!applyResponse.ok) {
+      const message = result.error_description ??
+        "InfoJobs requiere responder preguntas antes de enviar.";
       await setStatus(admin, application.id, "action_required", {
-        error_message: result.error_description ?? result.error ??
-          "InfoJobs requiere información adicional.",
+        action_url: target.apply_url,
+        error_message: message,
       });
+      await addEvent(
+        admin,
+        application.id,
+        userData.user.id,
+        "action_required",
+        message,
+        { actionUrl: target.apply_url },
+      );
       return json({
         status: "action_required",
-        message: result.error_description ??
-          "InfoJobs requiere responder preguntas antes de enviar.",
+        message,
+        actionUrl: target.apply_url,
       });
     }
 
     await setStatus(admin, application.id, "sent", {
       external_reference: result.code,
     });
+    await addEvent(
+      admin,
+      application.id,
+      userData.user.id,
+      "sent",
+      "Candidatura enviada mediante InfoJobs.",
+      { externalReference: result.code },
+    );
     return json({
       status: "sent",
       message: "Candidatura enviada mediante InfoJobs.",
       externalReference: result.code,
     });
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (failureContext) {
+      await setStatus(
+        failureContext.admin,
+        failureContext.applicationId,
+        "failed",
+        {
+          error_message: message,
+          delivery_status: "failed",
+          email_send_token: null,
+        },
+      ).catch(() => undefined);
+      await addEvent(
+        failureContext.admin,
+        failureContext.applicationId,
+        failureContext.userId,
+        "failed",
+        message,
+      ).catch(() => undefined);
+    }
     return json({
       status: "failed",
-      message: error instanceof Error ? error.message : String(error),
+      message,
     }, 500);
   }
 });

@@ -1,4 +1,4 @@
--- SproutES MVP: datos, seguridad por usuario y almacenamiento privado de CV.
+-- Landeo MVP: datos, seguridad por usuario y almacenamiento privado de CV.
 create extension if not exists pgcrypto;
 
 create table public.profiles (

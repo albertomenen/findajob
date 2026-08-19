@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import type { Job } from '@/types'
 import { colors, radius, shadow } from '@/theme'
+import { t } from '@/i18n'
 
 interface Props {
   job: Job
@@ -29,39 +30,45 @@ export function SwipeJobCard({ job, active = true, onSwipe, onDetails }: Props) 
     },
   }), [active, onSwipe, position])
 
-  const share = () => Share.share({ message: `${job.title} en ${job.company} · ${job.location}` })
+  const share = () => Share.share({ message: `${job.title} · ${job.company} · ${job.location}` })
+  const capability = job.applyCapability ?? (job.easyApply ? 'automatic' : job.applyMode === 'external' ? 'external' : 'assisted')
+  const badge = capability === 'automatic'
+    ? { icon: 'flash' as const, label: 'Auto Apply' }
+    : capability === 'assisted'
+      ? { icon: 'person-outline' as const, label: t('Asistida') }
+      : { icon: 'open-outline' as const, label: t('Web') }
 
   return <Animated.View {...(active ? panResponder.panHandlers : {})} style={[styles.card, !active && styles.cardBehind, active && { transform: [...position.getTranslateTransform(), { rotate }] }]}>
-    {active && <><Animated.View pointerEvents="none" style={[styles.stamp, styles.likeStamp, { opacity: likeOpacity }]}><Text style={[styles.stampText, styles.likeText]}>ME INTERESA</Text></Animated.View><Animated.View pointerEvents="none" style={[styles.stamp, styles.passStamp, { opacity: passOpacity }]}><Text style={[styles.stampText, styles.passText]}>PASAR</Text></Animated.View></>}
+    {active && <><Animated.View pointerEvents="none" style={[styles.stamp, styles.likeStamp, { opacity: likeOpacity }]}><Text style={[styles.stampText, styles.likeText]}>{t('ME INTERESA')}</Text></Animated.View><Animated.View pointerEvents="none" style={[styles.stamp, styles.passStamp, { opacity: passOpacity }]}><Text style={[styles.stampText, styles.passText]}>{t('PASAR')}</Text></Animated.View></>}
 
     <View style={styles.cardToolbar}>
       <View style={styles.cardToolsLeft}>
         <Pressable hitSlop={10} onPress={() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)}><Ionicons name="flag-outline" size={25} color={colors.greenDark} /></Pressable>
         <Pressable hitSlop={10} onPress={share}><Ionicons name="share-social-outline" size={25} color={colors.greenDark} /></Pressable>
       </View>
-      <View style={[styles.creditPill, !job.easyApply && styles.externalPill]}><Ionicons name={job.easyApply ? 'flash' : 'open-outline'} size={15} color={colors.white} /><Text style={styles.creditText}>{job.easyApply ? 'Easy Apply' : 'Web'}</Text></View>
+      <View style={[styles.creditPill, capability === 'assisted' && styles.assistedPill, capability === 'external' && styles.externalPill]}><Ionicons name={badge.icon} size={15} color={colors.white} /><Text style={styles.creditText}>{badge.label}</Text></View>
     </View>
 
     <View style={styles.centerContent}>
       <View style={[styles.logo, { backgroundColor: job.logoColor }]}><Text style={styles.logoText}>{job.companyInitials}</Text></View>
       <Text style={styles.company}>{job.company}</Text>
-      <Text style={styles.summary} numberOfLines={3}>{job.description}</Text>
+      <Text style={styles.summary} numberOfLines={3}>{t(job.description)}</Text>
       <Text style={styles.title}>{job.title}</Text>
 
-      <View style={styles.detailRow}><Ionicons name="location-outline" size={19} color={colors.greenDark} /><Text style={styles.detailText}>{job.location} · {job.workMode}</Text></View>
-      <View style={styles.detailRow}><Ionicons name="calendar-outline" size={18} color={colors.greenDark} /><Text style={styles.detailText}>Publicado {job.posted.toLocaleLowerCase('es')}</Text></View>
+      <View style={styles.detailRow}><Ionicons name="location-outline" size={19} color={colors.greenDark} /><Text style={styles.detailText}>{job.location} · {t(job.workMode)}</Text></View>
+      <View style={styles.detailRow}><Ionicons name="calendar-outline" size={18} color={colors.greenDark} /><Text style={styles.detailText}>{t('Publicado {date}', { date: t(job.posted).toLocaleLowerCase() })}</Text></View>
 
       <View style={styles.tags}>
-        <Tag icon="briefcase-outline" label={job.contract === 'Indefinido' ? 'Jornada completa' : job.contract} />
-        <Tag icon="stats-chart-outline" label={job.experience.includes('1+') ? 'Junior' : job.experience.includes('2+') || job.experience.includes('3+') ? 'Nivel medio' : 'Senior'} />
-        <Tag icon="laptop-outline" label={job.workMode} />
-        <Tag icon="business-outline" label={job.niceToHave[0] || 'Tecnología'} wide />
+        <Tag icon="briefcase-outline" label={t(job.contract === 'Indefinido' ? 'Jornada completa' : job.contract)} />
+        <Tag icon="stats-chart-outline" label={t(job.experience.includes('1+') ? 'Junior' : job.experience.includes('2+') || job.experience.includes('3+') ? 'Nivel medio' : 'Senior')} />
+        <Tag icon="laptop-outline" label={t(job.workMode)} />
+        <Tag icon="business-outline" label={t(job.niceToHave[0] || 'Tecnología')} wide />
       </View>
     </View>
 
     <View style={styles.cardFooter}>
-      <View style={styles.footerBrand}><View style={styles.footerBrandMark}><Ionicons name="leaf" size={19} color={colors.white} /></View><Text style={styles.footerBrandText}>Sprout<Text style={styles.footerAccent}>ES</Text></Text></View>
-      <Pressable style={styles.detailsButton} onPress={onDetails}><Text style={styles.detailsText}>Ver detalles</Text><Ionicons name="information-circle-outline" size={20} color={colors.greenDark} /></Pressable>
+      <View style={styles.footerBrand}><View style={styles.footerBrandMark}><Ionicons name="navigate" size={19} color={colors.white} /></View><Text style={styles.footerBrandText}>Land<Text style={styles.footerAccent}>eo</Text></Text></View>
+      <Pressable style={styles.detailsButton} onPress={onDetails}><Text style={styles.detailsText}>{t('Ver detalles')}</Text><Ionicons name="information-circle-outline" size={20} color={colors.greenDark} /></Pressable>
     </View>
   </Animated.View>
 }
@@ -76,6 +83,7 @@ const styles = StyleSheet.create({
   cardToolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cardToolsLeft: { flexDirection: 'row', alignItems: 'center', gap: 22 },
   creditPill: { minWidth: 65, height: 37, paddingHorizontal: 13, borderRadius: 20, backgroundColor: colors.greenDark, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  assistedPill: { backgroundColor: '#8A641A' },
   externalPill: { backgroundColor: '#6F7772' },
   creditText: { color: colors.white, fontWeight: '800', fontSize: 10 },
   centerContent: { flex: 1, alignItems: 'center', paddingHorizontal: 5, paddingTop: 4 },

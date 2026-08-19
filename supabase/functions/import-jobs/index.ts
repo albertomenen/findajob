@@ -107,6 +107,7 @@ async function greenhouseJobs(): Promise<NormalizedJob[]> {
     ).map((job): NormalizedJob => {
       const description = plainText(job.content ?? "");
       const location = job.location?.name || "España";
+      const provider = browserProvider(job.absolute_url);
       const workMode = /remote|remoto/i.test(`${job.title} ${location} ${description}`)
         ? "Remoto"
         : /hybrid|híbrido|hibrido/i.test(`${job.title} ${location} ${description}`)
@@ -126,7 +127,7 @@ async function greenhouseJobs(): Promise<NormalizedJob[]> {
         contract_type: "Jornada completa",
         seniority: null,
         industry: job.departments?.[0]?.name ?? null,
-        apply_mode: "direct",
+        apply_mode: provider ? "direct" : "external",
         status: "active",
         published_at: job.updated_at ?? null,
         metadata: {
@@ -135,14 +136,14 @@ async function greenhouseJobs(): Promise<NormalizedJob[]> {
           requirements: [],
           nice_to_have: [],
           logo_color: "#245C40",
-          easy_apply: true,
-          apply_provider: "greenhouse",
+          easy_apply: Boolean(provider),
+          apply_provider: provider ?? "external",
           verified_source: "greenhouse_public_job_board",
         },
         target: {
-          mode: "browser",
+          mode: provider ? "browser" : "external",
           apply_url: job.absolute_url,
-          provider: "greenhouse",
+          provider,
           metadata: { board_token: board.token },
         },
       };

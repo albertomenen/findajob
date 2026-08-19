@@ -1,7 +1,13 @@
-primary_region = "mad"
+app = "landeo-easy-apply"
+primary_region = "cdg"
 
 [build]
   dockerfile = "Dockerfile"
+
+[env]
+  WORKER_CONCURRENCY = "2"
+  EASY_APPLY_POLL_INTERVAL_MS = "3000"
+  EASY_APPLY_DRY_RUN = "false"
 
 [http_service]
   internal_port = 8080
